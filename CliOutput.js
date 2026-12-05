@@ -39,3 +39,19 @@ function parseConfiguration(output) {
   }
   return settings.length ? settings : null
 }
+
+function parseNetworkConnection(output) {
+  const states = { activated: "Connected", activating: "Connecting", deactivating: "Disconnecting" }
+  let connection = { id: "", state: "Disconnected", server: "" }
+
+  for (const line of String(output).slice(0, 65536).split(/\r?\n/)) {
+    const match = /^ProtonVPN ([^:]{1,240}):([a-f0-9-]{36}):(?:wireguard|vpn|tun):(activated|activating|deactivating)$/.exec(line)
+    if (!match) continue
+
+    const candidate = { id: match[2], state: states[match[3]], server: match[1] === "Connection" ? "" : match[1] }
+    if (candidate.state === "Connected") return candidate
+    if (candidate.state === "Connecting" || connection.state === "Disconnected") connection = candidate
+  }
+
+  return connection
+}

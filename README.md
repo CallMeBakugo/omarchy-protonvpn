@@ -1,31 +1,36 @@
 # Proton VPN for Omarchy
 
-A read-only view of Proton VPN in the Omarchy bar. The badge shows the connection state at a glance. Open it to see the server, protocol, server load, and current settings from the official Proton VPN CLI.
+Check your VPN connection from the bar. With Proton's Linux GTK app, the panel can also connect, disconnect, switch locations and edit supported settings. CLI-only installations keep the read-only status and configuration view.
 
-![Proton VPN status badge and settings panel](preview.png)
+[![Proton VPN controls and settings in Omarchy](preview.png)](docs/panel.png)
 
 ## Install
 
-Requires Omarchy 4.x with the Quickshell bar and the [official Proton VPN Linux CLI](https://protonvpn.com/support/use-linux-cli). Sign in to Proton VPN from your terminal first. The CLI must be on the desktop session's `PATH` and support `protonvpn status` and `protonvpn config list`.
+Requires the Omarchy Quickshell bar and either Proton's native Linux GTK app or its official Linux CLI. Sign in using your chosen client first.
 
 ```sh
 omarchy plugin add https://github.com/CallMeBakugo/omarchy-protonvpn.git --enable
 ```
 
+- **GTK** uses the native Arch package providing `/usr/bin/protonvpn-app`, its Python modules, Python D-Bus and PyGObject, and NetworkManager's `nmcli`. The GTK integration was checked with proton-vpn-gtk-app 4.19.1 and python-proton-vpn-api-core 6.1.2. Flatpak packages do not provide those host modules.
+- **CLI** uses `protonvpn status`, `protonvpn config list` and GNU `timeout` when the native GTK executable is absent.
+
 ## Use
 
-| Action | Result |
-| --- | --- |
-| Glance at the badge | **ON** when connected, **OFF** when disconnected, **…** while checking, or **?** when status is unavailable |
-| Left-click | Open the connection and settings panel |
-| Right-click, or press **R** in the panel | Refresh both readings |
+The badge shows **ON** for a confirmed connection, **OFF** for a disconnected client and **?** when status is unavailable. Left-click for details. Right-click to refresh.
 
-The widget shares one 15-second status poller across monitors. It refreshes settings when the panel opens. NetShield, kill switch, VPN Accelerator, IPv6, DNS, NAT, and other supported values are shown as reported by the CLI. Manage your connection and settings from your terminal.
+With GTK running normally, the panel reads saved preferences and shows the actions available in Proton's tray. **Enable editing** becomes available while disconnected. It asks the stock app to quit and relaunches it with the plugin's local session-bus helper. **Start Proton VPN** starts the same integration when the app is closed. A normal launch of the stock app restores tray-only controls. The plugin does not replace your application launcher.
+
+In editing mode, use **Switch location** to search your account's available servers, or filter the settings and choose **Edit**. Settings that depend on the plan, client capabilities or a disconnected tunnel show the reason. Proton handles authentication and changes to its connection. The helper accepts requests from processes on your user's session bus while this Proton session runs.
+
+In CLI mode the badge polls status every 15 seconds. Opening the panel or refreshing reads the CLI settings. Use the CLI to change the connection or its settings.
 
 ## Remove
 
 ```sh
 omarchy plugin remove bakugo.protonvpn --yes
 ```
+
+If the GTK app was started from the panel, quit it and open Proton normally to end the helper session.
 
 [MIT license](LICENSE).

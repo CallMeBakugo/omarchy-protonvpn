@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "id": "bakugo.protonvpn",
   "name": "Proton VPN",
-  "version": "1.0.0",
-  "description": "Proton VPN connection status and current CLI settings in the Omarchy bar.",
+  "version": "2.0.0",
+  "description": "Proton VPN connection status, GTK controls and settings, with read-only support for the official CLI.",
   "kinds": [
     "bar-widget"
   ],
@@ -12,7 +12,7 @@
   },
   "barWidget": {
     "displayName": "Proton VPN",
-    "description": "Proton VPN connection status and current CLI settings in the Omarchy bar.",
+    "description": "Proton VPN connection status, GTK controls and settings, with read-only support for the official CLI.",
     "category": "Network",
     "aliases": [
       "protonvpn",

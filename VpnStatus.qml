@@ -1,49 +1,136 @@
 pragma Singleton
-
 import QtQuick
+import Quickshell
 import Quickshell.Io
-import "CliOutput.js" as CliOutput
+import "." as Local
+import "CliOutput.js" as Output
 
 QtObject {
   id: root
-
-  property var connection: null
-  property var configuration: null
-  property bool checked: false
-  readonly property bool loadingConfiguration: configProbe.running
-
-  function refresh() {
-    if (!statusProbe.running) statusProbe.running = true
-    if (!configProbe.running) configProbe.running = true
-  }
-
-  // One poller serves every monitor. Configuration is fetched on demand.
-  property Timer statusTimer: Timer {
-    interval: 15000
+  property var networkConnection: null
+  property string client: ""
+  property bool networkChecked: false
+  readonly property bool checked: client === "cli" ? Local.CliStatus.checked : networkChecked
+  readonly property var presentation: client === "cli" ? ({
+    mode: "cli",
+    rows: (Local.CliStatus.configuration || []).map(row => ({group: "CLI settings", label: row.label, value: row.value})),
+    message: !Local.CliStatus.configuration && !Local.CliStatus.loadingConfiguration ? "CLI settings unavailable" : ""
+  }) : snapshot
+  property Process detectClient: Process {
     running: true
-    repeat: true
-    triggeredOnStart: true
-    onTriggered: if (!statusProbe.running) statusProbe.running = true
-  }
-
-  property Process statusProbe: Process {
-    id: statusProbe
-    command: ["/usr/bin/timeout", "--kill-after=2s", "12s", "protonvpn", "status"]
-    environment: ({ LC_ALL: "C", NO_COLOR: "1", TERM: "dumb" })
-    stdout: StdioCollector { id: statusOutput; waitForEnd: true }
-    onExited: function(exitCode) {
-      root.connection = exitCode === 0 ? CliOutput.parseStatus(statusOutput.text) : null
-      root.checked = true
+    command: ["/usr/bin/test", "-x", "/usr/bin/protonvpn-app"]
+    onExited: function(code) {
+      root.client = code === 0 ? "gtk" : "cli"
+      if (root.client === "cli") {
+        Local.CliStatus.enabled = true
+        Local.CliStatus.refresh()
+      }
     }
   }
-
-  property Process configProbe: Process {
-    id: configProbe
-    command: ["/usr/bin/timeout", "--kill-after=2s", "12s", "protonvpn", "config", "list"]
-    environment: ({ LC_ALL: "C", NO_COLOR: "1", TERM: "dumb" })
-    stdout: StdioCollector { id: configOutput; waitForEnd: true }
-    onExited: function(exitCode) {
-      root.configuration = exitCode === 0 ? CliOutput.parseConfiguration(configOutput.text) : null
+  property var snapshot: ({})
+  property string feedback: ""
+  property var matches: []
+  property bool searching: false
+  property int searchRevision: 0
+  readonly property bool busy: action.running || cooldown.running
+  readonly property string helper: decodeURIComponent(Qt.resolvedUrl("controls.py").toString().slice(7))
+  readonly property var connection: {
+    if (client === "cli") return Local.CliStatus.connection
+    const live = networkConnection
+    if (!live) return null
+    const d = snapshot.detail
+    const exact = live.state === "Connected" && d && live.id === d.uuid
+    return {state: live.state, server: exact && d.server || live.server, protocol: exact && d.protocol || ""}
+  }
+  function command(args) { return ["/usr/bin/python", "-B", helper].concat(args) }
+  function readResult(output) {
+    try { return JSON.parse(output) } catch (e) { return {error: "Proton helper returned no usable response"} }
+  }
+  function refresh() {
+    if (client === "cli") { Local.CliStatus.refresh(); return }
+    if (client !== "gtk") return
+    if (!probe.running) probe.running = true
+    networkRefresh.restart()
+  }
+  function run(args) {
+    if (busy) return
+    feedback = "Working…"
+    action.command = command(args)
+    action.running = true
+  }
+  function search(text) {
+    searchRevision++
+    matches = []
+    searching = true
+    debounce.query = text
+    debounce.restart()
+  }
+  property Timer searchTimer: Timer {
+    id: debounce
+    property string query: ""
+    interval: 180
+    onTriggered: {
+      if (finder.running) { restart(); return }
+      finder.revision = root.searchRevision
+      finder.command = root.command(["search",query])
+      finder.running = true
+    }
+  }
+  property Process searchProcess: Process {
+    id: finder
+    property int revision: 0
+    stdout: StdioCollector { id: found; waitForEnd: true }
+    onExited: {
+      if (revision !== root.searchRevision) return
+      const result = root.readResult(found.text)
+      root.searching = false
+      root.matches = result.items || []
+      if (result.error) root.feedback = result.error
+    }
+  }
+  property Process configProcess: Process {
+    id: probe
+    command: root.command(["view"])
+    stdout: StdioCollector { id: config; waitForEnd: true }
+    onExited: {
+      const result = root.readResult(config.text)
+      // Preserve the last good data during a transient error, but disable its actions.
+      const next = result.error ? Object.assign({},root.snapshot,{mode:"offline",actions:[],locations:false,message:result.error}) : result
+      if (JSON.stringify(next) !== JSON.stringify(root.snapshot)) root.snapshot = next
+    }
+  }
+  property Timer cooldownTimer: Timer { id: cooldown; interval: 900; onTriggered: root.refresh() }
+  property Process actionProcess: Process {
+    id: action
+    stdout: StdioCollector { id: actionOutput; waitForEnd: true }
+    onExited: {
+      const result = root.readResult(actionOutput.text)
+      root.feedback = result.error || result.message || ""
+      cooldown.restart()
+      root.refresh()
+    }
+  }
+  property Timer networkRefreshTimer: Timer {
+    id: networkRefresh
+    interval: 100
+    onTriggered: { if (networkProbe.running) restart(); else networkProbe.running = true }
+  }
+  property Timer monitorRetryTimer: Timer { id: monitorRetry; interval: 5000; onTriggered: monitor.running = true }
+  property Process networkMonitorProcess: Process {
+    id: monitor
+    running: root.client === "gtk"
+    command: ["/usr/bin/env","LC_ALL=C","/usr/bin/stdbuf","--output=L","/usr/bin/nmcli","monitor"]
+    stdout: SplitParser { onRead: () => networkRefresh.restart() }
+    onStarted: networkRefresh.start()
+    onExited: { root.networkConnection = null; root.networkChecked = true; monitorRetry.restart() }
+  }
+  property Process networkProbeProcess: Process {
+    id: networkProbe
+    command: ["/usr/bin/env","LC_ALL=C","/usr/bin/nmcli","--wait","5","--terse","--fields","NAME,UUID,TYPE,STATE","connection","show","--active"]
+    stdout: StdioCollector { id: network; waitForEnd: true }
+    onExited: function(code) {
+      root.networkConnection = code === 0 && monitor.running ? Output.parseNetworkConnection(network.text) : null
+      root.networkChecked = true
     }
   }
 }

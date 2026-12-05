@@ -1,1 +1,2 @@
 singleton VpnStatus 1.0 VpnStatus.qml
+singleton CliStatus 1.0 CliStatus.qml
