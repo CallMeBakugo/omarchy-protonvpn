@@ -1,5 +1,6 @@
 """Shared, bounded presentation of Proton GTK's settings and connection cache."""
 
+import hmac
 import json
 import os
 import re
@@ -31,6 +32,11 @@ FIELDS = [
     ("App", "telemetry", "Usage statistics", BOOL),
 ]
 MISSING = object()
+
+
+def signature(secret, sender, payload):
+    """Bind each request to the helper's unique bus connection and exact bytes."""
+    return hmac.digest(secret, (sender + "\0" + payload).encode(), "sha256").hex()
 
 
 def get(tree, path):

@@ -2,24 +2,36 @@
 
 import gettext
 import json
+import secrets
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 import dbus
-from vpn_config import APP_ID, BRIDGE, OBJECT, TARGET, snapshot
+from vpn_config import APP_ID, BRIDGE, OBJECT, TARGET, signature, snapshot
 
 
-def tray_actions(bus, pins):
-    names = [
-        n
-        for n in bus.list_names()
-        if n.startswith("org.kde.StatusNotifierItem-" + APP_ID + "-")
-    ]
-    if len(names) != 1:
+def process_id(bus, owner):
+    daemon = bus.get_object("org.freedesktop.DBus", "/org/freedesktop/DBus", introspect=False)
+    return int(dbus.Interface(daemon, "org.freedesktop.DBus").GetConnectionUnixProcessID(owner, timeout=2))
+
+
+def bound_owner(bus, name, app_owner, app_pid):
+    # GTK and dbus-python may open separate connections in the same process.
+    # Keep the unique name for the proxy, including the eventual Event call.
+    owner = str(bus.get_name_owner(name))
+    if process_id(bus, owner) != app_pid or str(bus.get_name_owner(APP_ID)) != app_owner:
+        raise ValueError("Endpoint does not belong to the running Proton application")
+    return owner
+
+
+def tray_actions(bus, pins, app_owner, app_pid):
+    name = f"org.kde.StatusNotifierItem-{APP_ID}-{app_pid}"
+    if not bus.name_has_owner(name):
         return {}, None
-    proxy = bus.get_object(names[0], "/MenuBar", introspect=False)
+    owner = bound_owner(bus, name, app_owner, app_pid)
+    proxy = bus.get_object(owner, "/MenuBar", introspect=False)
     menu = dbus.Interface(proxy, "com.canonical.dbusmenu")
     _, (_, _, items) = menu.GetLayout(
         0, 1, dbus.Array(["label", "visible", "enabled"], signature="s"), timeout=2
@@ -47,7 +59,7 @@ def tray_actions(bus, pins):
     return actions, menu
 
 
-def request(args):
+def request(args, secret=b""):
     op = args[0]
     data = snapshot()
     try:
@@ -64,10 +76,23 @@ def request(args):
             )
         raise ValueError("Desktop session bus unavailable")
     if bridged:
-        proxy = bus.get_object(BRIDGE, OBJECT, introspect=False)
-        result = json.loads(
-            str(dbus.Interface(proxy, BRIDGE).Request(json.dumps(args), timeout=100))
-        )
+        if not running:
+            raise ValueError("Proton application is unavailable")
+        app_owner = str(bus.get_name_owner(APP_ID))
+        owner = bound_owner(bus, BRIDGE, app_owner, process_id(bus, app_owner))
+        proxy = bus.get_object(owner, OBJECT, introspect=False)
+        payload = json.dumps(args)
+        proof = signature(secret, bus.get_unique_name(), payload) if secret else ""
+        try:
+            raw = dbus.Interface(proxy, BRIDGE).AuthorizedRequest(payload, proof, timeout=100)
+        except dbus.DBusException as error:
+            if error.get_dbus_name() != "org.freedesktop.DBus.Error.UnknownMethod":
+                raise
+            message = "Quit Proton and start it from the panel to load the updated controls."
+            if op == "view":
+                return dict(data, mode="readonly", actions=[], message=message)
+            raise ValueError(message) from error
+        result = json.loads(str(raw))
         if op == "view":
             data.update(result)
             return data
@@ -75,8 +100,9 @@ def request(args):
     actions, menu = {}, None
     if running:
         try:
-            actions, menu = tray_actions(bus, data["pins"])
-        except dbus.DBusException:
+            app_owner = str(bus.get_name_owner(APP_ID))
+            actions, menu = tray_actions(bus, data["pins"], app_owner, process_id(bus, app_owner))
+        except (dbus.DBusException, ValueError):
             pass
     if op == "view":
         return dict(
@@ -137,14 +163,17 @@ def request(args):
         ]
         if op == "handoff":
             argv.append("--bar-handoff")
-        subprocess.Popen(
+        secret = secrets.token_bytes(32)
+        process = subprocess.Popen(
             argv,
             start_new_session=True,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        return {"message": "Starting Proton VPN…"}
+        with process.stdin as pipe:
+            pipe.write(secret.hex().encode("ascii") + b"\n")
+        return {"message": "Starting Proton VPN…", "sessionKey": secret.hex()}
     if op == "action" and len(args) == 2 and args[1] != "quit" and args[1] in actions:
         menu.Event(
             dbus.Int32(actions[args[1]]),
@@ -159,7 +188,8 @@ def request(args):
 
 if __name__ == "__main__":
     try:
-        print(json.dumps(request(sys.argv[1:])))
+        secret = bytes.fromhex(sys.stdin.buffer.readline(66).strip().decode("ascii"))
+        print(json.dumps(request(sys.argv[1:], secret)))
     except Exception as exc:
         print(json.dumps({"error": str(exc)[:300] or type(exc).__name__}))
         sys.exit(1)

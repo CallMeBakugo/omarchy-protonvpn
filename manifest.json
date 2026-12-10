@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "bakugo.protonvpn",
   "name": "Proton VPN",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Proton VPN connection status, GTK controls and settings, with read-only support for the official CLI.",
   "kinds": [
     "bar-widget"

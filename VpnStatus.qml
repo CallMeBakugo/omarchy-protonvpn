@@ -28,6 +28,8 @@ QtObject {
     }
   }
   property var snapshot: ({})
+  // This capability lives only in the panel and its private subprocess pipes.
+  property string sessionKey: ""
   property string feedback: ""
   property var matches: []
   property bool searching: false
@@ -78,6 +80,8 @@ QtObject {
   }
   property Process searchProcess: Process {
     id: finder
+    stdinEnabled: true
+    onStarted: write(root.sessionKey + "\n")
     property int revision: 0
     stdout: StdioCollector { id: found; waitForEnd: true }
     onExited: {
@@ -90,6 +94,8 @@ QtObject {
   }
   property Process configProcess: Process {
     id: probe
+    stdinEnabled: true
+    onStarted: write(root.sessionKey + "\n")
     command: root.command(["view"])
     stdout: StdioCollector { id: config; waitForEnd: true }
     onExited: {
@@ -102,9 +108,12 @@ QtObject {
   property Timer cooldownTimer: Timer { id: cooldown; interval: 900; onTriggered: root.refresh() }
   property Process actionProcess: Process {
     id: action
+    stdinEnabled: true
+    onStarted: write(root.sessionKey + "\n")
     stdout: StdioCollector { id: actionOutput; waitForEnd: true }
     onExited: {
       const result = root.readResult(actionOutput.text)
+      if (result.sessionKey) root.sessionKey = result.sessionKey
       root.feedback = result.error || result.message || ""
       cooldown.restart()
       root.refresh()

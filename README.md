@@ -21,7 +21,7 @@ The badge shows **ON** for a confirmed connection, **OFF** for a disconnected cl
 
 With GTK running normally, the panel reads saved preferences and shows the actions available in Proton's tray. **Enable editing** becomes available while disconnected. It asks the stock app to quit and relaunches it with the plugin's local session-bus helper. **Start Proton VPN** starts the same integration when the app is closed. A normal launch of the stock app restores tray-only controls. The plugin does not replace your application launcher.
 
-In editing mode, use **Switch location** to search your account's available servers, or filter the settings and choose **Edit**. Settings that depend on the plan, client capabilities or a disconnected tunnel show the reason. Proton handles authentication and changes to its connection. The helper accepts requests from processes on your user's session bus while this Proton session runs.
+In editing mode, use **Switch location** to search your account's available servers, or filter the settings and choose **Edit**. Settings that depend on the plan, client capabilities or a disconnected tunnel show the reason. Proton handles authentication and changes to its connection. The editing session accepts changes signed by the panel that started it. Its key stays in memory. If you restart the bar, quit Proton and start it from the panel to enable editing again. The panel checks that the tray belongs to the running Proton process before sending an action.
 
 In CLI mode the badge polls status every 15 seconds. Opening the panel or refreshing reads the CLI settings. Use the CLI to change the connection or its settings.
 

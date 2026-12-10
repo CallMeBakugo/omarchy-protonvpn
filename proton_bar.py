@@ -1,6 +1,8 @@
 """Launch Proton's GTK application with a session-bus interface for its Omarchy panel."""
 
 import copy
+import hmac
+import re
 import json
 import sys
 from enum import Enum
@@ -9,7 +11,7 @@ import dbus
 import dbus.service
 from dbus.mainloop.glib import DBusGMainLoop
 from gi.repository import GLib
-from vpn_config import BRIDGE, FIELDS, OBJECT, TARGET, rows
+from vpn_config import BRIDGE, FIELDS, OBJECT, TARGET, rows, signature
 
 PAID = {
     "features.netshield",
@@ -199,20 +201,22 @@ def update(c, app, key, expected, text):
 
 
 class Controls(dbus.service.Object):
-    def __init__(self, bus, controller, application):
+    def __init__(self, bus, controller, application, secret):
         self.name = dbus.service.BusName(BRIDGE, bus=bus, do_not_queue=True)
         super().__init__(self.name, OBJECT)
+        self.secret = secret
         self.controller = controller
         self.application = application
         self.busy = False
 
     @dbus.service.method(
         BRIDGE,
-        in_signature="s",
+        in_signature="ss",
+        sender_keyword="sender",
         out_signature="s",
         async_callbacks=("reply", "failure"),
     )
-    def Request(self, payload, reply, failure):
+    def AuthorizedRequest(self, payload, proof, reply, failure, sender=None):
         try:
             if len(payload) > 8192:
                 raise ValueError("Request too long")
@@ -220,6 +224,14 @@ class Controls(dbus.service.Object):
             if not isinstance(args, list) or not all(isinstance(x, str) for x in args):
                 raise ValueError("Invalid request")
             c = self.controller
+            authorized = (bool(sender) and len(proof) == 64 and proof.isascii()
+                          and hmac.compare_digest(signature(self.secret, sender, payload), str(proof)))
+            if args == ["view"] and not authorized:
+                reply(json.dumps(dict(mode="readonly", actions=[], message=
+                    "To enable editing after a bar restart, quit Proton and start it from the panel.")))
+                return
+            if not authorized:
+                raise ValueError("Only the panel that started Proton can change this session")
             if args == ["view"]:
                 reply(json.dumps(view(c)))
                 return
@@ -292,6 +304,10 @@ def main():
     from proton.vpn.app.gtk.utils.exception_handler import ExceptionHandler
     from proton.vpn.app.gtk.utils.executor import AsyncExecutor
 
+    encoded = sys.stdin.buffer.readline(66).strip()
+    if not re.fullmatch(b"[0-9a-f]{64}", encoded):
+        raise ValueError("Start this editing session from the Omarchy panel")
+    secret = bytes.fromhex(encoded.decode("ascii"))
     DBusGMainLoop(set_as_default=True)
     bus = dbus.SessionBus()
     with AsyncExecutor() as executor, ExceptionHandler() as handler:
@@ -308,7 +324,7 @@ def main():
                 app.activate()
             return 0
         executor.submit(controller.initialize_vpn_connector).result()
-        controls = Controls(bus, controller, app)
+        controls = Controls(bus, controller, app, secret)
         try:
             return app.run(["protonvpn-app", *sys.argv[1:]])
         finally:
