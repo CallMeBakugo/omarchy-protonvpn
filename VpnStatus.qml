@@ -1,4 +1,5 @@
 pragma Singleton
+pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -38,13 +39,14 @@ QtObject {
   readonly property string helper: decodeURIComponent(Qt.resolvedUrl("controls.py").toString().slice(7))
   readonly property var connection: {
     if (client === "cli") return Local.CliStatus.connection
-    const live = networkConnection
-    if (!live) return null
-    const d = snapshot.detail
-    const exact = live.state === "Connected" && d && live.id === d.uuid
-    return {state: live.state, server: exact && d.server || live.server, protocol: exact && d.protocol || ""}
+    return Output.confirmedConnection(networkConnection, snapshot.detail)
   }
-  function command(args) { return ["/usr/bin/python", "-B", helper].concat(args) }
+  component ControlProcess: Process {
+    property var params
+    command: ["/usr/bin/python", "-B", root.helper]
+    stdinEnabled: true
+    onStarted: write(root.sessionKey + "\n" + JSON.stringify(params) + "\n")
+  }
   function readResult(output) {
     try { return JSON.parse(output) } catch (e) { return {error: "Proton helper returned no usable response"} }
   }
@@ -57,7 +59,7 @@ QtObject {
   function run(args) {
     if (busy) return
     feedback = "Working…"
-    action.command = command(args)
+    action.params = args
     action.running = true
   }
   function search(text) {
@@ -74,14 +76,12 @@ QtObject {
     onTriggered: {
       if (finder.running) { restart(); return }
       finder.revision = root.searchRevision
-      finder.command = root.command(["search",query])
+      finder.params = ["search",query]
       finder.running = true
     }
   }
-  property Process searchProcess: Process {
+  property Process searchProcess: ControlProcess {
     id: finder
-    stdinEnabled: true
-    onStarted: write(root.sessionKey + "\n")
     property int revision: 0
     stdout: StdioCollector { id: found; waitForEnd: true }
     onExited: {
@@ -92,24 +92,23 @@ QtObject {
       if (result.error) root.feedback = result.error
     }
   }
-  property Process configProcess: Process {
+  property Process configProcess: ControlProcess {
     id: probe
-    stdinEnabled: true
-    onStarted: write(root.sessionKey + "\n")
-    command: root.command(["view"])
+    params: ["view"]
+    property bool pending: false
     stdout: StdioCollector { id: config; waitForEnd: true }
     onExited: {
+      // A tunnel change invalidates even a view that was already in flight.
+      if (pending) { pending = false; running = true; return }
       const result = root.readResult(config.text)
       // Preserve the last good data during a transient error, but disable its actions.
-      const next = result.error ? Object.assign({},root.snapshot,{mode:"offline",actions:[],locations:false,message:result.error}) : result
+      const next = result.error ? Object.assign({},root.snapshot,{mode:"offline",detail:null,actions:[],locations:false,message:result.error}) : result
       if (JSON.stringify(next) !== JSON.stringify(root.snapshot)) root.snapshot = next
     }
   }
   property Timer cooldownTimer: Timer { id: cooldown; interval: 900; onTriggered: root.refresh() }
-  property Process actionProcess: Process {
+  property Process actionProcess: ControlProcess {
     id: action
-    stdinEnabled: true
-    onStarted: write(root.sessionKey + "\n")
     stdout: StdioCollector { id: actionOutput; waitForEnd: true }
     onExited: {
       const result = root.readResult(actionOutput.text)
@@ -138,7 +137,14 @@ QtObject {
     command: ["/usr/bin/env","LC_ALL=C","/usr/bin/nmcli","--wait","5","--terse","--fields","NAME,UUID,TYPE,STATE","connection","show","--active"]
     stdout: StdioCollector { id: network; waitForEnd: true }
     onExited: function(code) {
-      root.networkConnection = code === 0 && monitor.running ? Output.parseNetworkConnection(network.text) : null
+      const next = code === 0 && monitor.running ? Output.parseNetworkConnection(network.text) : null
+      const previous = root.networkConnection
+      if (next?.state === "Connected" && (previous?.state !== next.state || previous.id !== next.id)) {
+        root.snapshot = Object.assign({}, root.snapshot, {detail: null})
+        if (probe.running) probe.pending = true
+        else probe.running = true
+      }
+      root.networkConnection = next
       root.networkChecked = true
     }
   }

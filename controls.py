@@ -94,6 +94,10 @@ def request(args, secret=b""):
             raise ValueError(message) from error
         result = json.loads(str(raw))
         if op == "view":
+            # A running bridge may still use the previous, broader settings schema.
+            if "rows" in result:
+                allowed = {row["key"] for row in data["rows"]}
+                result["rows"] = [row for row in result["rows"] if row.get("key") in allowed]
             data.update(result)
             return data
         return result
@@ -186,10 +190,25 @@ def request(args, secret=b""):
     raise ValueError("Action unavailable in the current Proton session")
 
 
+def read_request(stream):
+    key = stream.readline(66)
+    if not key.endswith(b"\n") or len(key) not in (1, 65):
+        raise ValueError("Invalid session key")
+    secret = bytes.fromhex(key[:-1].decode("ascii"))
+    # Match the bridge's 8192 limit and require a complete line.
+    line = stream.readline(8193)
+    if not line.endswith(b"\n"):
+        raise ValueError("Invalid request length")
+    args = json.loads(line.decode("utf-8"))
+    if (not isinstance(args, list) or not 1 <= len(args) <= 4
+            or not all(isinstance(x, str) for x in args)):
+        raise ValueError("Invalid request")
+    return args, secret
+
+
 if __name__ == "__main__":
     try:
-        secret = bytes.fromhex(sys.stdin.buffer.readline(66).strip().decode("ascii"))
-        print(json.dumps(request(sys.argv[1:], secret)))
+        print(json.dumps(request(*read_request(sys.stdin.buffer))))
     except Exception as exc:
         print(json.dumps({"error": str(exc)[:300] or type(exc).__name__}))
         sys.exit(1)

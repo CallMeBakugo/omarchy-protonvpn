@@ -61,10 +61,8 @@ def label(value):
 
 def rows(tree, protocols=(), restrictions=None):
     result = []
-    known = set()
 
     def add(group, key, name, val, options=None):
-        known.add(key)
         if key == "protocol":
             options = [(p, p) for p in protocols]
         choices = options if isinstance(options, list) else []
@@ -97,23 +95,6 @@ def rows(tree, protocols=(), restrictions=None):
         ]
     add("Connection", "custom_dns.ip_list", "DNS addresses", dns)
 
-    def remaining(obj, prefix=""):
-        for part, val in obj.items():
-            key = prefix + part
-            if key in known:
-                continue
-            if isinstance(val, dict):
-                remaining(val, key + ".")
-            else:
-                chunks = key.split(".")
-                if "config_by_mode" in chunks and part == "mode":
-                    continue
-                name = part.replace("_", " ").capitalize()
-                if "config_by_mode" in chunks:
-                    name = f"{chunks[-2].capitalize()} · {name}"
-                add("Other settings", key, name, val)
-
-    remaining(tree)
     proto = get(tree, "protocol")
     add(
         "Connection",
@@ -123,7 +104,7 @@ def rows(tree, protocols=(), restrictions=None):
     )
     add("App", "packet_capture", "Troubleshooting capture", "Status unavailable")
     add("App", "early_access", "Early access", "Unavailable on Arch")
-    order = ["Protection", "Connection", "App", "Other settings"]
+    order = ["Protection", "Connection", "App"]
     return sorted(result, key=lambda row: order.index(row["group"]))
 
 
